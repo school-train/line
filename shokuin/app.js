@@ -158,6 +158,7 @@
                   riyuuOkure: DEMO_KIND === 'ichinichi' || DEMO_KIND === 'chikoku' ? undefined : ['学業', '就職活動', '私用', '体調不良', '交通機関の遅れ', 'その他'], sonotaMax: 100,
                   riyuuHi: ['ichinichi', 'chikoku', 'kyoutsuu'].indexOf(DEMO_KIND) < 0 },   // 版106: ?demo=kyoutsuu＝理由が全部の日で共通の前の受け口（版105 まで）
           range: { today: today, min: today, max: plus(today, 90) },
+          kyuko: [{ d: plus(today, 1), t: '休校日' }, { d: plus(today, 5), t: '見本の休校' }],   // 版110: 休校日の見本（明日と5日後）
           // 12/3 有給の見本（?yukyu=0＝残0の人＝欄が出ない・?yukyu=1＝残1日）。2日は30日後に失効・残りは300日後
           yukyu: Q.get('yukyu') === '0' || DEMO_KIND === 'ichinichi' ? null : Q.get('yukyu') === '1'
             ? { nokori: 1, grants: [{ from: plus(today, -60), to: plus(today, 300), n: 1 }], pending: [] }
@@ -329,7 +330,27 @@
   }
   function ownKoma(day) { return day.date ? (S.data.tantou[youbi(day.date)] || []) : []; }
   function picked(day) { return ownKoma(day).filter(function (k) { return day.koma[k]; }); }
+  // ---- 休校日（版110・12/15 ユーザー「休校日の日付は選択できないように」）----
+  // 受け口が返す kyuko（[{d, t}]。年間予定表の休校日。講習・特訓が重なる日は入らない）の日は選ばせない。
+  // スマホの日付欄は日ごとに灰色にできないので、選んだら日付を空に戻して「◯/◯（◯）は休校日です」を出す。「今日」「明日」のボタンも休校日なら出さない。
+  // 前の受け口（kyuko を返さない）は今までどおり全部の日を選べる
+  function kyuko(v) {
+    var k = (S.data && Array.isArray(S.data.kyuko)) ? S.data.kyuko : [];
+    for (var i = 0; i < k.length; i++) if (k[i] && k[i].d === v) return String(k[i].t || '') || '休校日';
+    return '';
+  }
+  function kyukoMsg(v) {
+    var t = v ? kyuko(v) : '';
+    return t ? label(v) + 'は' + (t === '休校日' ? '休校日' : '休校日（' + t + '）') + 'です。ほかの日を選んでください。' : '';
+  }
+  function quickDays(r) {
+    return [{ text: '今日 ', ymd: r.today }, { text: '明日 ', ymd: plus(r.today, 1) }]
+      .filter(function (v) { return !kyuko(v.ymd); })
+      .map(function (v) { return { text: v.text + label(v.ymd), ymd: v.ymd }; });
+  }
   function setDate(day, v) {
+    day.kyuko = kyukoMsg(v);
+    if (day.kyuko) v = '';
     if (day.date !== v) day.koma = {};
     day.date = v;
     if (day.yukyu) { if (ykLeft(day) < 1) day.yukyu = false; else ykZenbu(day); }   // 有給の日は、選び直した曜日の担当を全部選び直す
@@ -403,6 +424,7 @@
     for (var i = 0; i < S.days.length; i++) {
       var d = S.days[i], at = many ? (i + 1) + '日目の' : '';
       if (!d.date) return at + '日付を選んでください';
+      if (kyuko(d.date)) return at + '日付が休校日です';
       if (d.date < r.min || d.date > r.max) return many ? (i + 1) + '日目の日付は選べません' : 'この日付は選べません';
       if (dup(d)) return '同じ日が2つあります';
       if (hasYukyu(d) && ykNG() === d.date) return at + '有給が残っていません';
@@ -489,11 +511,12 @@
   function KW() { return OKURE[S.mode] || OKURE.chikoku; }
   function lateOwn() { return S.late.date ? (S.data.tantou[youbi(S.late.date)] || []) : []; }
   function latePicked() { return lateOwn().filter(function (k) { return S.late.koma[k]; }); }
-  function setLateDate(v) { if (S.late.date !== v) S.late.koma = {}; S.late.date = v; }
+  function setLateDate(v) { S.lateKyuko = kyukoMsg(v); if (S.lateKyuko) v = ''; if (S.late.date !== v) S.late.koma = {}; S.late.date = v; }
   function tsuku(t) { return String(t || '').replace(/^0/, '') + 'ごろ'; }
   function lateMissing() {
     var r = S.data.range, L = S.late;
     if (!L.date) return KW().hi + 'を選んでください';
+    if (kyuko(L.date)) return 'この日は休校日です';
     if (L.date < r.min || L.date > r.max) return 'この日付は選べません';
     if (!/^\d{2}:\d{2}$/.test(L.time)) return KW().mikomi + 'の時刻を入れてください';
     // 版37〜78（12/2 ユーザー）: 遅刻の理由・申し送り事項は無くても送れた。版79（12/9 ユーザー）: 理由を選ぶのは要る（申し送り事項は任意のまま）
@@ -508,7 +531,7 @@
     if (can) chips($('modeBox'), modes, function (v) { return S.mode === v.mode; }, function (v) {
       if (S.busy || S.mode === v.mode) return;
       S.mode = v.mode;
-      if (v.mode !== 'daikou' && !S.late.date) S.late.date = S.data.range.today;   // 遅刻・早退は今日のことが多い
+      if (v.mode !== 'daikou' && !S.late.date && !kyuko(S.data.range.today)) S.late.date = S.data.range.today;   // 遅刻・早退は今日のことが多い
       say('', '', '');
     });
     var late = isLate();
@@ -519,11 +542,14 @@
   function drawLate() {
     var d = S.data, r = d.range, L = S.late, own = lateOwn();
     $('lateWho').textContent = d.me.name + ' 先生';
-    chips($('lateChips'), [{ text: '今日 ' + label(r.today), ymd: r.today }, { text: '明日 ' + label(plus(r.today, 1)), ymd: plus(r.today, 1) }],
+    chips($('lateChips'), quickDays(r),
       function (v) { return L.date === v.ymd; }, function (v) { setLateDate(v.ymd); });
     var ld = $('lateDate');
     ld.min = r.min; ld.max = r.max;
     if (ld.value !== L.date) ld.value = L.date;
+    var ln = $('lateDateNote');   // 版110: 休校日を選んだときの注意（index.html を替えずに済むよう、無ければここで作る）
+    if (!ln) { ln = el('div', { 'class': 'note warn', id: 'lateDateNote' }); ld.parentNode.appendChild(ln); }
+    ln.hidden = !S.lateKyuko; ln.textContent = S.lateKyuko || '';
     if ($('lateTime').value !== L.time) $('lateTime').value = L.time;
     if ($('lateTegaki').value !== L.tegaki) $('lateTegaki').value = L.tegaki;
     var K = KW();
@@ -611,14 +637,14 @@
     $('daikouCard').hidden = false;
     if (drawMode()) { drawLate(); drawGo(); return; }   // 遅刻の連絡の欄（日ごとのカードは隠すだけ。戻したときに選んだ日・書いた字が残る）
     if (S.blk.length !== S.days.length) buildDays();
-    var quick = [{ text: '今日 ' + label(r.today), ymd: r.today }, { text: '明日 ' + label(plus(r.today, 1)), ymd: plus(r.today, 1) }];
+    var quick = quickDays(r);
     S.days.forEach(function (day, i) {
       var b = S.blk[i], own = ownKoma(day), same = dup(day);
       if (b.chips) chips(b.chips, quick, function (v) { return day.date === v.ymd; }, function (v) { setDate(day, v.ymd); });
       b.date.min = r.min; b.date.max = r.max;
       if (b.date.value !== day.date) b.date.value = day.date;
-      b.dateNote.className = 'note' + (same ? ' warn' : '');
-      b.dateNote.textContent = same ? '同じ日がもう1つあります。1つにまとめてください。'
+      b.dateNote.className = 'note' + (same || day.kyuko ? ' warn' : '');
+      b.dateNote.textContent = day.kyuko ? day.kyuko : same ? '同じ日がもう1つあります。1つにまとめてください。'
         : day.date ? label(day.date) + (canSouji() ? 'の代講をお願いします。' : 'の授業をお願いします。')
         : i ? 'この日の日付を選んでください。' : 'ほかの日は、上の欄から選んでください。';
       var sj = canSouji(), Y = yk(), yu = hasYukyu(day), left = ykLeft(day);
@@ -745,7 +771,7 @@
     api('daikou', body).then(function (res) {
       S.busy = false; t2 = Date.now();
       if (!res.ok) { fail(res); if (res.staff !== false) drawDaikou(); return; }
-      S.late = newLate(); S.late.date = S.data.range.today; riyuuKesu();
+      S.late = newLate(); S.late.date = kyuko(S.data.range.today) ? '' : S.data.range.today; S.lateKyuko = ''; riyuuKesu();
       return tell(res.message).then(function (sent) {
         H.add('送信: 受け口 ' + H.sec(t2 - t1) + naka() + ' → トークへ ' + H.sec(Date.now() - t2));
         say('ok', res.label + ' ' + tsuku(res.time) + K.sent + 'を送りました（受付番号 ' + res.id + '）',
