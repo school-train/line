@@ -244,6 +244,9 @@
           // 版66: 今年の1月支給から今月まで＋前の年の終わりの2か月（年を選ぶ欄の見本。受け口は 2026年分からだけ返す）
           var ls = [];
           for (var k2 = 0; k2 <= t0.getMonth() + 2; k2++) ls.push(one(k2));
+          if (!gk) ls.unshift({ ym: ymOf(0), payday: ymOf(0) + '-25', kind: 'shoyo', pay: 50200, pdf: DEMO_KIND !== 'hyonashi',   // 12/17 賞与の見本（同じ月の給与より新しい＝先）
+            m: { kintai: [], shikyu: [['賞与', 50000], ['通勤費', 0]], koujo: [['雇用保険', 300], ['所得税', 1500]], chousei: [['年末調整', 2000], ['その他の調整', 0]],
+                 sou: { shikyu: 50000, koujo: 1800, sashihiki: 50200 } } });
           return ok(Object.assign(base, { list: kara ? [] : ls }));
         }
         if (action === 'smeisaiKen') return ok(kara ? { ok: false, staff: true, error: '保存できる明細がありません。' } : { ok: true, staff: true, t: 'mihon', sec: 120, n: d.ym ? 1 : 12 });
@@ -999,6 +1002,8 @@
   var KM_MODES = [{ text: '給与明細', mode: 'kyuyo' }, { text: '勤務のまとめ', mode: 'kinmu' }];
   var KM_JOTAI = { kakutei: ['ok', '確定'], kinyuu: ['warn', '記入中'], mihon: ['', '見本'] };
   function ymLabel(ym) { var p = String(ym).split('-'); return p[0] + '年' + (+p[1]) + '月'; }
+  // 12/17 賞与: 給与の一覧には同じ月に「月の給与」と「賞与」が並ぶので、選ぶ印は支給月＋賞与なら s
+  function kyId(x) { return x.ym + (x.kind === 'shoyo' ? 's' : ''); }
   function fun(n) {   // 分 → 「3時間20分」
     n = Math.round(+n || 0);
     var h = Math.floor(Math.abs(n) / 60), m = Math.abs(n) % 60;
@@ -1060,12 +1065,13 @@
     a.hidden = !a.textContent;
     return res.asof && !res.furui ? res.asof + ' 時点の' + what + 'の写しです。' : '';
   }
-  function kmTsuki(list, now, lab) {
+  function kmTsuki(list, now, lab, idf) {
     var sel = $('kmTsuki');
+    idf = idf || function (x) { return x.ym; };
     sel.textContent = '';
     list.forEach(function (x) {
-      var o = el('option', { value: x.ym }, lab(x));
-      if (x.ym === now) o.selected = true;
+      var o = el('option', { value: idf(x) }, lab(x));
+      if (idf(x) === now) o.selected = true;
       sel.appendChild(o);
     });
     $('kmTsukiBox').hidden = !list.length;
@@ -1151,15 +1157,17 @@
       });
       nb.hidden = !years.length;
     }
-    var now = list.some(function (x) { return x.ym === KM.pym; }) ? KM.pym : (list[0] || {}).ym || '';
+    var now = list.some(function (x) { return kyId(x) === KM.pym; }) ? KM.pym : list[0] ? kyId(list[0]) : '';
     KM.pym = now;
     if (!nb && now) KM.nen = now.slice(0, 4);
-    kmTsuki(list, now, function (x) { return ymLabel(x.ym) + '支給'; });
+    kmTsuki(list, now, function (x) { return ymLabel(x.ym) + '支給' + (x.kind === 'shoyo' ? '（賞与）' : ''); }, kyId);
     if (res.noname) { box.appendChild(kmNone('この LINE は、まだ勤務表と結ばれていません。塾にお知らせください。')); return; }
-    var p = res.list.filter(function (x) { return x.ym === now; })[0];
+    var p = res.list.filter(function (x) { return kyId(x) === now; })[0];
     if (!p) { box.appendChild(kmNone('確定した給与明細は、まだありません。月ごとの確認が済むと、ここに出ます。今月の勤務は「勤務のまとめ」で見られます。')); return; }
     var m = p.m;
+    var sho = p.kind === 'shoyo';
     var c = kmHero(ymLabel(p.ym) + '支給', ['ok', '確定'], '差引支給額（手取り）', yen(p.pay), p.payday ? '支給日 ' + label(p.payday) : '');
+    if (sho) c.firstChild.appendChild(el('span', { 'class': 'bd' }, '賞与'));
     // 式が読めるように符号を付ける: 総支給額 − 総控除額 ＋ 調整 ＝ 差引支給額（写しの道具がこの式で検算している）
     kv(c, '総支給額', yen(m.sou.shikyu));
     kv(c, '総控除額', yen(-m.sou.koujo));
@@ -1184,14 +1192,15 @@
     var nPdf = nenList.filter(function (x) { return x.pdf; }).length;
     var cs = kmCard('明細を保存する');
     cs.className = 'card kmsave';
-    var b1 = el('button', { type: 'button', 'class': 'go' }, KM.nen + '年分をまとめて保存（' + nPdf + 'か月分）');
-    var b2 = el('button', { type: 'button', 'class': 'sub-btn plain' }, 'この月だけ保存（' + (+p.ym.slice(5)) + '月支給）');
+    var tani = nenList.some(function (x) { return x.kind === 'shoyo'; }) ? '回' : 'か月';   // 賞与がある年は「回」
+    var b1 = el('button', { type: 'button', 'class': 'go' }, KM.nen + '年分をまとめて保存（' + nPdf + tani + '分）');
+    var b2 = el('button', { type: 'button', 'class': 'sub-btn plain' }, sho ? 'この回だけ保存（' + (+p.ym.slice(5)) + '月の賞与）' : 'この月だけ保存（' + (+p.ym.slice(5)) + '月支給）');
     b1.onclick = function () { kmSave(KM.nen, ''); };
-    b2.onclick = function () { kmSave(KM.nen, p.ym); };
+    b2.onclick = function () { kmSave(KM.nen, p.ym, sho); };
     KM.save = [{ bt: b1, off: !nPdf }, { bt: b2, off: !p.pdf }];
     KM.save.forEach(function (x) { x.bt.disabled = KM.busy || x.off; cs.appendChild(x.bt); });
     cs.appendChild(el('div', { 'class': 'note' }, '控えです。保存したファイルはスマホに残ります。' +
-      (nPdf < nenList.length ? '保存の準備ができていない月が ' + (nenList.length - nPdf) + 'か月あります（その月は入りません）。' : '') +
+      (nPdf < nenList.length ? '保存の準備ができていない月が ' + (nenList.length - nPdf) + tani + 'あります（その月は入りません）。' : '') +
       '押すと、ブラウザで保存用のページが開きます。'));
     var gs = el('div', { 'class': 'gensen' });
     var gh = el('div', { 'class': 'nm' }, '源泉徴収票');
@@ -1203,11 +1212,11 @@
   }
   // 保存: 受け口から1回きりの合い札を受け取り、LINE の外のブラウザで保存用のページを開く（合い札は # のうしろ＝サーバーへは送られない）。
   // 見本（?demo）と LINE の外で開いたときは、同じタブで開く
-  function kmSave(nen, ym) {
+  function kmSave(nen, ym, sho) {   // sho＝その月の賞与だけ（12/17。受け口に kind: 'shoyo'）
     if (KM.busy || !/^\d{4}$/.test(nen)) return;
     kmBusy(true);
     say('wait', '保存の準備をしています…');
-    api('smeisaiKen', ym ? { nen: +nen, ym: ym } : { nen: +nen }).then(function (res) {
+    api('smeisaiKen', ym ? (sho ? { nen: +nen, ym: ym, kind: 'shoyo' } : { nen: +nen, ym: ym }) : { nen: +nen }).then(function (res) {
       kmBusy(false);
       if (!res.ok || !/^[0-9a-z]{5,64}$/.test(res.t || '')) {
         if (res.staff === false) { KM.kinmu = KM.kyuyo = null; $('kinmuBox').hidden = true; }
