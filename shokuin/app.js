@@ -247,7 +247,8 @@
           if (!gk) ls.unshift({ ym: ymOf(0), payday: ymOf(0) + '-25', kind: 'shoyo', pay: 50200, pdf: DEMO_KIND !== 'hyonashi',   // 12/17 賞与の見本（同じ月の給与より新しい＝先）
             m: { kintai: [], shikyu: [['賞与', 50000], ['通勤費', 0]], koujo: [['雇用保険', 300], ['所得税', 1500]], chousei: [['年末調整', 2000], ['その他の調整', 0]],
                  sou: { shikyu: 50000, koujo: 1800, sashihiki: 50200 } } });
-          return ok(Object.assign(base, { list: kara ? [] : ls }));
+          var gsn = kara || DEMO_KIND === 'mae' ? undefined : [{ nen: t0.getFullYear() - 1, shiharai: 1234567, kojogo: 584567, shotokukojo: 680000, gensen: 0, shaho: 12000, seiho: 40000, jishin: 0, jutaku: 0 }];   // 12/17 源泉徴収票の見本（前の年だけ）
+          return ok(Object.assign(base, { list: kara ? [] : ls }, gsn ? { gensen: gsn } : {}));
         }
         if (action === 'smeisaiKen') return ok(kara ? { ok: false, staff: true, error: '保存できる明細がありません。' } : { ok: true, staff: true, t: 'mihon', sec: 120, n: d.ym ? 1 : 12 });
         if (action === 'mload' || action === 'mkimeru') {
@@ -1188,7 +1189,7 @@
     }
     // 明細を保存する（版66）。受け口が前の版（pdf の印を返さない）のあいだは出さない
     var nenList = res.list.filter(inNen);
-    if (!nenList.some(function (x) { return typeof x.pdf === 'boolean'; })) return;
+    if (!nenList.some(function (x) { return typeof x.pdf === 'boolean'; })) { kmGensen(res, box); return; }
     var nPdf = nenList.filter(function (x) { return x.pdf; }).length;
     var cs = kmCard('明細を保存する');
     cs.className = 'card kmsave';
@@ -1202,13 +1203,30 @@
     cs.appendChild(el('div', { 'class': 'note' }, '控えです。保存したファイルはスマホに残ります。' +
       (nPdf < nenList.length ? '保存の準備ができていない月が ' + (nenList.length - nPdf) + tani + 'あります（その月は入りません）。' : '') +
       '押すと、ブラウザで保存用のページが開きます。'));
-    var gs = el('div', { 'class': 'gensen' });
-    var gh = el('div', { 'class': 'nm' }, '源泉徴収票');
-    gh.appendChild(el('span', { 'class': 'bd' }, '準備中'));
-    gs.appendChild(gh);
-    gs.appendChild(el('div', { 'class': 'note' }, KM.nen + '年分の年末調整が確定したあとに出ます。'));
-    cs.appendChild(gs);
     box.appendChild(cs);
+    kmGensen(res, box);
+  }
+  // 源泉徴収票（12/17。花輪さんの決め「控え（紙が正式）」「勤務表から読み取る」）。選んでいる年（支給年）の分を1枚のカードで。
+  // 受け口が前の版（gensen を返さない）のあいだは、前と同じ「準備中」の行だけ
+  function kmGensen(res, box) {
+    var g = (res.gensen || []).filter(function (x) { return String(x.nen) === String(KM.nen); })[0];
+    var c = kmCard('源泉徴収票（' + KM.nen + '年分）');
+    c.className = 'card gensen';
+    if (!g) {
+      c.appendChild(el('div', { 'class': 'none' }, res.gensen ? 'まだ出ていません' : '準備中'));
+      c.appendChild(el('div', { 'class': 'note' }, '年末調整が終わり、勤務表の源泉徴収票と控えの照らし合わせが済んだ年だけ出ます。'));
+      box.appendChild(c);
+      return;
+    }
+    kv(c, '支払金額', yen(g.shiharai));
+    kv(c, '給与所得控除後の金額', yen(g.kojogo));
+    kv(c, '所得控除の額の合計額', yen(g.shotokukojo));
+    kv(c, '源泉徴収税額', yen(g.gensen));
+    kv(c, '社会保険料等の金額', yen(g.shaho));
+    [['生命保険料の控除額', g.seiho], ['地震保険料の控除額', g.jishin], ['住宅借入金等特別控除の額', g.jutaku]]
+      .forEach(function (x) { if (x[1]) kv(c, x[0], yen(x[1])); });
+    c.appendChild(el('div', { 'class': 'note' }, '控えです（正式なものは紙でお渡ししています）。勤務表の源泉徴収票から写しています。'));
+    box.appendChild(c);
   }
   // 保存: 受け口から1回きりの合い札を受け取り、LINE の外のブラウザで保存用のページを開く（合い札は # のうしろ＝サーバーへは送られない）。
   // 見本（?demo）と LINE の外で開いたときは、同じタブで開く
