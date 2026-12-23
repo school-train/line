@@ -167,10 +167,12 @@
       setTimeout(function () {
         if (DEMO_KIND === 'hoka') return ok(NG);
         var nashi = DEMO_KIND === 'nashi';
+        // 12/23 講習の日の見本: 7日後＝授業3つ・8日後＝自分の授業なし
+        var kou = function (t) { t[plus(today, 7)] = ['8:20 中3T 数学', '9:30 中3T 数学', '15:40 個別 中3数 見本']; t[plus(today, 8)] = []; return t; };
         if (action === 'sload') return ok({
           ok: true, staff: true, me: { name: '見本' },
-          tantou: nashi ? {} : { '月': ['中２数学', '高１数学'].concat(Q.get('han') === '2' ? ['足した講座'] : []), '火': ['中３数学Ｒ'], '水': ['中１数学', '高２数学', '中２見本　数'],
-                                 '木': ['中３数学Ｔ'], '金': ['中１英語'], '土': ['中３理科Ｔ', '中３理科Ｒ'] },
+          tantou: nashi ? {} : kou({ '月': ['中２数学', '高１数学'].concat(Q.get('han') === '2' ? ['足した講座'] : []), '火': ['中３数学Ｒ'], '水': ['中１数学', '高２数学', '中２見本　数'],
+                                 '木': ['中３数学Ｔ'], '金': ['中１英語'], '土': ['中３理科Ｔ', '中３理科Ｒ'] }),
           asof: '時点 見本', form: { maxKoma: 8, maxDays: DEMO_KIND === 'ichinichi' ? 0 : 7, souji: DEMO_KIND !== 'ichinichi', riyuuMax: DEMO_KIND === 'ichinichi' ? 0 : 500, chikoku: DEMO_KIND !== 'ichinichi', soutai: DEMO_KIND !== 'ichinichi' && DEMO_KIND !== 'chikoku',
                   riyuu: DEMO_KIND === 'ichinichi' || DEMO_KIND === 'chikoku' ? undefined : ['学業', '就職活動', '私用', '体調不良', 'その他'],
                   riyuuOkure: DEMO_KIND === 'ichinichi' || DEMO_KIND === 'chikoku' ? undefined : ['学業', '就職活動', '私用', '体調不良', '交通機関の遅れ', 'その他'], sonotaMax: 100,
@@ -357,7 +359,12 @@
       box.appendChild(b);
     });
   }
-  function ownKoma(day) { return day.date ? (S.data.tantou[youbi(day.date)] || []) : []; }
+  // 12/23 講習の日（tantou に日付の並びがある日）は、講習の割り当て表の自分の授業を出す。ほかの日はその曜日の担当（前の受け口は曜日だけ返す）
+  function koushu(date) { return Array.isArray(S.data.tantou[date]); }
+  function tantouHi(date) { return date ? (S.data.tantou[date] || S.data.tantou[youbi(date)] || []) : []; }
+  function tantouNa(date) { return koushu(date) ? label(date) + 'の講習のあなたの授業' : youbi(date) + '曜のあなたの担当'; }
+  function tantouNashi(date) { return tantouNa(date) + 'は、' + (koushu(date) ? '講習の割り当て表' : '塾の表') + 'にありません。'; }
+  function ownKoma(day) { return tantouHi(day.date); }
   function picked(day) { return ownKoma(day).filter(function (k) { return day.koma[k]; }); }
   // ---- 休校日（版110・12/15 ユーザー「休校日の日付は選択できないように」）----
   // 受け口が返す kyuko（[{d, t}]。年間予定表の休校日。講習・特訓が重なる日は入らない）の日は選ばせない。
@@ -538,7 +545,7 @@
   function canSoutai() { return canChikoku() && !!(S.data.form || {}).soutai; }
   function isLate() { return (S.mode === 'chikoku' && canChikoku()) || (S.mode === 'soutai' && canSoutai()); }
   function KW() { return OKURE[S.mode] || OKURE.chikoku; }
-  function lateOwn() { return S.late.date ? (S.data.tantou[youbi(S.late.date)] || []) : []; }
+  function lateOwn() { return tantouHi(S.late.date); }
   function latePicked() { return lateOwn().filter(function (k) { return S.late.koma[k]; }); }
   function setLateDate(v) { S.lateKyuko = kyukoMsg(v); if (S.lateKyuko) v = ''; if (S.late.date !== v) S.late.koma = {}; S.late.date = v; }
   function tsuku(t) { return String(t || '').replace(/^0/, '') + 'ごろ'; }
@@ -583,7 +590,7 @@
     if ($('lateTegaki').value !== L.tegaki) $('lateTegaki').value = L.tegaki;
     var K = KW();
     $('lateHiLb').textContent = K.hi; $('lateTimeLb').textContent = K.mikomi + 'の時刻';
-    $('lateKomaLb').textContent = K.jugyou + (L.date ? '（' + youbi(L.date) + '曜のあなたの担当・いくつでも）' : '');
+    $('lateKomaLb').textContent = K.jugyou + (L.date ? '（' + tantouNa(L.date) + '・いくつでも）' : '');
     $('lateKoma').hidden = !own.length;
     chips($('lateKoma'), own, function (v) { return L.koma[v]; }, function (v) {
       if (L.koma[v]) delete L.koma[v];
@@ -591,7 +598,7 @@
     });
     $('lateKomaNote').textContent = !L.date ? '先に日付を選ぶと、その曜日のあなたの担当が出ます。'
       : own.length ? K.koma
-      : youbi(L.date) + '曜のあなたの担当は、塾の表にありません。' + K.jugyou + 'があれば下の欄に書いてください。';
+      : tantouNashi(L.date) + K.jugyou + 'があれば下の欄に書いてください。';
   }
   // 日ごとの欄を作り直す（日を足した・外した・送ったあとだけ。字を打っている途中では作り直さない）
   function buildDays() {
@@ -689,7 +696,7 @@
           : left >= 1 ? 'この日に使える有給の残り ' + left + '日。'
           : 'この日に使える有給はありません。';
       }
-      b.komaLb.textContent = (sj ? '授業・掃除' : '授業') + (day.date ? '（' + youbi(day.date) + '曜のあなたの担当・いくつでも）' : '');
+      b.komaLb.textContent = (sj ? '授業・掃除' : '授業') + (day.date ? '（' + tantouNa(day.date) + '・いくつでも）' : '');
       b.koma.hidden = !own.length && !sj;
       chips(b.koma, sj ? own.concat([SOUJI_OPT]) : own, function (v) { return v === SOUJI_OPT ? day.souji : day.koma[v]; },
         function (v) {
@@ -698,10 +705,10 @@
           else if (day.koma[v]) delete day.koma[v];
           else if (picked(day).length < (d.form.maxKoma || 8)) day.koma[v] = 1;
         });
-      b.komaNote.textContent = yu ? '有給の日なので、' + (own.length ? youbi(day.date) + '曜の担当' + (sj ? 'と掃除' : '') + 'は全部代講になります（外せません）。'
-          : (sj ? '掃除は代わってもらいます。' : '') + youbi(day.date) + '曜のあなたの担当は、塾の表にありません。ほかに授業があれば下の欄に書いてください。')
+      b.komaNote.textContent = yu ? '有給の日なので、' + (own.length ? (koushu(day.date) ? 'この日の講習の授業' : youbi(day.date) + '曜の担当') + (sj ? 'と掃除' : '') + 'は全部代講になります（外せません）。'
+          : (sj ? '掃除は代わってもらいます。' : '') + tantouNashi(day.date) + 'ほかに授業があれば下の欄に書いてください。')
         : (!day.date ? '先に日付を選ぶと、その曜日のあなたの担当が出ます。'
-        : own.length ? '' : youbi(day.date) + '曜のあなたの担当は、塾の表にありません。授業は下の欄に書いてください。') +
+        : own.length ? '' : tantouNashi(day.date) + '授業は下の欄に書いてください。') +
         (sj ? '掃除を代わってほしい日は「掃除」を押してください（掃除だけでも送れます）。' : '');
       if (b.riyuu) {   // 版106: この日の理由
         var R = riyuuList();
