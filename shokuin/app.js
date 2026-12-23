@@ -123,12 +123,30 @@
 
   // ---- 受け口との通信 ----
   var MS = {};
-  function api(action, data) {
-    if (DEMO) return demo(action, data || {});
-    var body = Object.assign({ action: action, idToken: S.idToken }, data || {});
-    return fetch(C.API_URL, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body)
-    }).then(function (r) { return r.json(); }).then(function (res) { MS = res || {}; return res; });
+  // 12/12 ms を渡すと、その間に返事が来なければ { matta: true } で落とす（送った分が届いたかはわからない。受け口は同じお願いを二重に受け付けない）
+  function api(action, data, ms) {
+    var p;
+    if (DEMO) {
+      p = demo(action, data || {});
+    } else {
+      var body = Object.assign({ action: action, idToken: S.idToken }, data || {});
+      p = fetch(C.API_URL, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body)
+      }).then(function (r) { return r.json(); }).then(function (res) { MS = res || {}; return res; });
+    }
+    if (!ms) return p;
+    return Promise.race([p, new Promise(function (ok, ng) { setTimeout(function () { ng({ matta: true }); }, ms); })]);
+  }
+  var MATSU = 20000;   // 12/12 代講のお願い・遅刻・早退を送って返事を待つ上限
+  function sendNg(e) {
+    S.busy = false;
+    if (e && e.matta) {
+      say('ng', '届いたかわかりません', MATSU / 1000 + '秒待っても返事がありませんでした。入力はそのまま残っています。もう一度、下の送るボタンを押してください。' +
+        '前の分が届いていたときは、二重には受け付けず、前の受付番号が出ます。');
+    } else {
+      fail({});
+    }
+    drawDaikou();
   }
   function naka() {
     return MS.ms ? '（うち中 ' + H.sec(MS.ms) + (MS.msv ? '・LINE確認 ' + H.sec(MS.msv) : '') +
@@ -164,6 +182,13 @@
             ? { nokori: 1, grants: [{ from: plus(today, -60), to: plus(today, 300), n: 1 }], pending: [] }
             : { nokori: 3, grants: [{ from: plus(today, -300), to: plus(today, 30), n: 2 }, { from: plus(today, -60), to: plus(today, 300), n: 1 }], pending: [] }
         });
+        // 12/12 ?demo=osoi＝送っても返事が来ない（MATSU のあと「届いたかわかりません」）／?demo=mae＝受付済み（前の受付番号が返る）
+        if (action === 'daikou' && DEMO_KIND === 'osoi') return new Promise(function () {});
+        if (action === 'daikou' && DEMO_KIND === 'mae') {
+          var L0 = d.late || {}, d0 = d.days ? d.days[0].date : L0.date;
+          return ok({ ok: true, mae: true, id: 'D0007', kind: d.kind, date: d0, label: label(d0), time: L0.time, koma: ['中２数学'], days: [{ date: d0, label: label(d0), koma: ['中２数学'] }],
+                      souji: 0, yukyu: 0, shirase: 0, message: '【代講のお願い】' + label(d0) + ' 中２数学（見本）' });
+        }
         if (action === 'daikou' && (d.kind === 'chikoku' || d.kind === 'soutai')) {   // ?demo=chikoku＝早退を受けない前の受け口（版37 まで）
           var so = d.kind === 'soutai';
           var ryd = d.riyuu ? '／理由: ' + (d.riyuu === 'その他' ? 'その他：' + d.sonota : d.riyuu) : '';   // 版79（受け口の message と同じ形）
@@ -744,13 +769,19 @@
     if (days.length === 1) { body.date = days[0].date; body.koma = days[0].koma; body.tegaki = days[0].tegaki; }
     S.busy = true; drawDaikou();
     var t1 = Date.now(), t2;
-    api('daikou', body).then(function (res) {
+    api('daikou', body, MATSU).then(function (res) {
       S.busy = false; t2 = Date.now();
       if (!res.ok) { fail(res); if (res.staff !== false) drawDaikou(); return; }
       S.days = [newDay()]; S.blk = []; riyuuKesu();
       return tell(res.message).then(function (sent) {
         var nd = (res.days || []).length || 1, rs = +res.souji || 0, ry = +res.yukyu || 0, w2 = what(res.koma.length - rs, rs);
-        H.add('送信: 受け口 ' + H.sec(t2 - t1) + naka() + ' → トークへ ' + H.sec(Date.now() - t2));
+        H.add('送信: 受け口 ' + H.sec(t2 - t1) + naka() + ' → トークへ ' + H.sec(Date.now() - t2) + (res.mae ? '（受付済み）' : ''));
+        if (res.mae) {   // 12/12 前に送った分が届いていた（受け口は行も知らせも足していない）
+          say('ok', (nd > 1 ? nd + '日ぶん' : res.label) + 'の代講のお願いは、もう受け付けています（受付番号 ' + res.id + '）',
+            '前に送った分が届いていました。二重には受け付けていません。続けて別のお願いをするときは、日付を選び直して送ってください。');
+          drawDaikou();
+          return;
+        }
         say('ok', (nd > 1 ? nd + '日ぶん' : res.label) + 'の代講のお願いを送りました（' + (w2 ? w2 + '・' : '') + (ry ? '有給 ' + ry + '日・' : '') + '受付番号 ' + res.id + '）',
           (sent ? 'トークに受付のお知らせが届きます。' : '') + (ry ? '有給を取り消したいときは塾にご連絡ください。' : '') +
           '続けて別のお願いをするときは、日付を選び直して送ってください。');
@@ -763,7 +794,7 @@
         }
         drawDaikou();
       });
-    }).catch(function () { S.busy = false; fail({}); drawDaikou(); });
+    }).catch(sendNg);
   }
   // 遅刻・早退の連絡を送る（依頼は daikou のまま・kind＝chikoku／soutai。受け口の版35〜・早退は版38〜）
   function sendLate() {
@@ -772,17 +803,17 @@
                            late: { date: S.late.date, time: S.late.time, koma: latePicked(), tegaki: S.late.tegaki.trim() } });
     S.busy = true; drawDaikou();
     var t1 = Date.now(), t2;
-    api('daikou', body).then(function (res) {
+    api('daikou', body, MATSU).then(function (res) {
       S.busy = false; t2 = Date.now();
       if (!res.ok) { fail(res); if (res.staff !== false) drawDaikou(); return; }
       S.late = newLate(); S.late.date = kyuko(S.data.range.today) ? '' : S.data.range.today; S.lateKyuko = ''; riyuuKesu();
       return tell(res.message).then(function (sent) {
-        H.add('送信: 受け口 ' + H.sec(t2 - t1) + naka() + ' → トークへ ' + H.sec(Date.now() - t2));
-        say('ok', res.label + ' ' + tsuku(res.time) + K.sent + 'を送りました（受付番号 ' + res.id + '）',
-          sent ? 'トークに受付のお知らせが届きます。' : '');
+        H.add('送信: 受け口 ' + H.sec(t2 - t1) + naka() + ' → トークへ ' + H.sec(Date.now() - t2) + (res.mae ? '（受付済み）' : ''));
+        say('ok', res.label + ' ' + tsuku(res.time) + K.sent + (res.mae ? 'は、もう受け付けています' : 'を送りました') + '（受付番号 ' + res.id + '）',
+          res.mae ? '前に送った分が届いていました。二重には受け付けていません。' : sent ? 'トークに受付のお知らせが届きます。' : '');
         drawDaikou();
       });
-    }).catch(function () { S.busy = false; fail({}); drawDaikou(); });
+    }).catch(sendNg);
   }
   function useData(res) {
     var h0 = hiMode();
@@ -1206,7 +1237,7 @@
     box.appendChild(cs);
     kmGensen(res, box);
   }
-  // 源泉徴収票（12/17。花輪さんの決め「控え（紙が正式）」「勤務表から読み取る」）。選んでいる年（支給年）の分を1枚のカードで。
+  // 源泉徴収票（12/17。塾の決め「控え（紙が正式）」「勤務表から読み取る」）。選んでいる年（支給年）の分を1枚のカードで。
   // 受け口が前の版（gensen を返さない）のあいだは、前と同じ「準備中」の行だけ
   function kmGensen(res, box) {
     var g = (res.gensen || []).filter(function (x) { return String(x.nen) === String(KM.nen); })[0];
