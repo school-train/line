@@ -69,7 +69,7 @@
   }).then(function (r) { return r.json(); }).then(function (res) {
     T = '';
     if (!res || !res.ok || typeof res.b64 !== 'string') return say('ng', '保存できませんでした', NG);   // 受け口が何と言っても、出す文は1つ
-    var name = /^給与明細_\d{4}年(分|\d{1,2}月)\.pdf$/.test(res.name || '') ? res.name : '給与明細.pdf';
+    var name = /^(給与|賞与)明細_\d{4}年(分|\d{1,2}月)\.pdf$/.test(res.name || '') ? res.name : '給与明細.pdf';
     var a;
     try { a = bytes(atob(res.b64)); } catch (e) { return say('ng', '保存できませんでした', NG); }
     show(name, a, +res.pages || 1);

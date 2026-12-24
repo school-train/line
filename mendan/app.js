@@ -373,7 +373,14 @@
                : '日時が確定したら、LINE でご連絡します。');
         return load(true);
       });
-    }).catch(function () { S.busy = false; fail({}); draw(); });
+    }).catch(wakaranai);
+  }
+  // 版122: 返事が届かなかったとき。届いていることもあるので、「いまの予約」を読み直して確かめてもらう（読み直せなければ文だけ）
+  function wakaranai() {
+    S.busy = false;
+    say('ng', '届いたかわかりません', '通信が切れました。電波のよい所で、下の「いまの予約」をご確認ください。変わっていなければ、もう一度お試しください。');
+    draw();
+    load(true).catch(function () {});
   }
   function cancel(r) {
     if (S.furui) return;
@@ -386,7 +393,7 @@
         say('ok', '予約を取り消しました', '');
         return load(true);
       });
-    }).catch(function () { S.busy = false; fail({}); draw(); });
+    }).catch(wakaranai);
   }
   // 試験: 同じ枠に2件を同時に送り、片方だけ取れることを見る
   function race() {

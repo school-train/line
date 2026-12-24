@@ -100,8 +100,14 @@
     var m = String(s || '').match(/^([小中高])[学校]([１-６1-6])年$/);
     return m ? m[1] + ('１２３４５６'.indexOf(m[2]) >= 0 ? '１２３４５６'.indexOf(m[2]) + 1 : m[2]) : '';
   }
+  // 版122: 講習・特訓の日（受け口 kyotei の g.k）。写しに授業の行が無いだけなので、教科を絞らない・「個別」も出す（受け口が古ければいつも false）
+  function koushuHi(day) {
+    var g = S.ky.res && S.ky.res.g;
+    return !!(g && g.k && day.date && g.k[day.date]);
+  }
   function gakuHi(day) {
     var g = S.ky.res && S.ky.res.g, gk = gakuKey(S.grade);
+    if (koushuHi(day)) return null;
     if (!g || !g.r || g.r.length !== 2 || !gk || !day.date || day.date < g.r[0] || day.date > g.r[1]) return null;
     return ((g.d || {})[day.date] || {})[gk] || [];
   }
@@ -160,13 +166,20 @@
   function label(s) { var d = toDate(s); return (d.getMonth() + 1) + '/' + d.getDate() + '（' + '日月火水木金土'.charAt(d.getDay()) + '）'; }
 
   // ---- 受け口との通信 ----
-  function api(action, data) {
-    if (DEMO) return demo(action, data);
-    var body = Object.assign({ action: action, idToken: S.idToken }, data || {});
-    return fetch(C.API_URL, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body)
-    }).then(function (r) { return r.json(); }).then(function (res) { MS = res || {}; return res; });
+  // 版122: ms を渡すと、その間に返事が来なければ { matta: true } で落とす（受け口は同じ連絡を二重に受け付けない）
+  function api(action, data, ms) {
+    var p;
+    if (DEMO) p = demo(action, data);
+    else {
+      var body = Object.assign({ action: action, idToken: S.idToken }, data || {});
+      p = fetch(C.API_URL, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body)
+      }).then(function (r) { return r.json(); }).then(function (res) { MS = res || {}; return res; });
+    }
+    if (!ms) return p;
+    return Promise.race([p, new Promise(function (ok, ng) { setTimeout(function () { ng({ matta: true }); }, ms); })]);
   }
+  var MATSU = 30000;   // 版122: 連絡を送って返事を待つ上限（受け口はロックを20秒まで待つので、それより長く）
   // 受け口の中でかかった時間（受け口が ms・msv を返すとき＝版5から。無ければ何も出さない）
   var MS = {};
   function naka() {
@@ -372,7 +385,7 @@
         : k ? 'この日の授業は、こちらでは分かりません。下の教科から選んでください。' : '';
       b.subjLb.textContent = kL.length ? 'ほかに休む教科（あれば）' : '教科（いくつでも）';
       // 「個別」を出さない: この日の ✓ に個別がある／名前で個別の予定が見つからない（選んである「個別」は残す）
-      var noKo = kKo || (kobetsuNashi() && !day.subjects['個別']), gh = gakuHi(day);
+      var noKo = kKo || (kobetsuNashi() && !koushuHi(day) && !day.subjects['個別']), gh = gakuHi(day);
       var list = noKo ? ky.filter(function (x) { return x.v !== '個別'; }) : ky;
       // 写しの中の日は、その日のその学年の集団の教科＋個別＋その他だけ（選んである教科は残す）
       if (gh) list = list.filter(function (x) { return x.v === '個別' || x.v === 'その他' || gh.indexOf(x.v) >= 0 || day.subjects[x.v]; });
@@ -444,7 +457,7 @@
     if (body.days.length === 1) { body.date = body.days[0].date; body.subjects = body.days[0].subjects; }
     S.busy = true; draw();
     var t1 = Date.now(), t2;
-    api('kesseki', body).then(function (res) {
+    api('kesseki', body, MATSU).then(function (res) {
       S.busy = false; t2 = Date.now();
       if (!res.ok) { fail(res); draw(); return; }
       keep({ student: body.student, grade: body.grade, ko: keep().ko });   // 版82: 結んだ子の覚えは残す
@@ -455,7 +468,12 @@
           (sent ? 'トークに受付のお知らせが届きます。' : '') + '続けて連絡するときは、日付を選び直して送ってください。');
         draw();
       });
-    }).catch(function () { S.busy = false; fail({}); draw(); });
+    }).catch(function () {   // 版122: 電波切れ・待ち切れ。届いていることもあるので「送れませんでした」と言い切らない
+      S.busy = false;
+      say('ng', '届いたかわかりません', '通信が切れました。入力はそのまま残っています。電波のよい所で、もう一度、下の送るボタンを押してください。' +
+        '前の分が届いていたときも、同じ内容なら二重には受け付けません。');
+      draw();
+    });
   }
 
   // 受け口の返事を待たずに欄を出す（選択肢は上の FORM・名前と学年はこの端末の前回の分・日付は端末の時計）

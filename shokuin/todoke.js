@@ -180,9 +180,15 @@
         say('ok', '届けを送りました', '受付番号 ' + res.id);
         return api('jnload').then(function (r) { if (r && r.ok) S.res = r; draw(); }, function () { draw(); });
       }, function (e) {
-        S.busy = false; draw();
-        if (e && e.matta) say('ng', '届いたかわかりません', '返事がありませんでした。下の「前に送った届け」に出ていなければ、もう一度送ってください。');
-        else fail({});
+        // 版122: 確かめの画面のままだと「前に送った届け」が出ない（一覧も古い）→ 入力の画面へ戻し、一覧を読み直してから案内する。入力は残す
+        S.kakunin = false;
+        var bun = function (yometa) {
+          S.busy = false;   // 読み直しが終わるまでは、もう一度押させない
+          draw();
+          say('ng', '届いたかわかりません', yometa ? '下の「前に送った届け」に出ていなければ、もう一度送ってください。入力はそのまま残っています。'
+            : '電波のよい所でこの画面を開き直して、「前に送った届け」に出ているかをお確かめください。');
+        };
+        return api('jnload', {}, 20000).then(function (r) { if (r && r.ok) S.res = r; bun(!!(r && r.ok)); }, function () { bun(false); });
       });
     }
     function drawDone() {

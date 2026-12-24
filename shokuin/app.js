@@ -1290,7 +1290,13 @@
     mb.textContent = '';
     KM_MODES.forEach(function (v) {
       var bt = el('button', { type: 'button', 'class': 'opt', 'aria-pressed': String(KM.mode === v.mode) }, v.text);
-      bt.onclick = function () { if (KM.busy || KM.mode === v.mode) return; KM.mode = v.mode; loadKm(); };
+      bt.onclick = function () {
+        if (KM.busy || KM.mode === v.mode) return;
+        // 版122: 読めなかったら元の画面に戻す（前は「読み込んでいます…」のまま、押し直しても動かなかった）
+        var mae = KM.mode, modosu = function () { if (!(v.mode === 'kinmu' ? KM.kinmu : KM.kyuyo) && KM.mode === v.mode) { KM.mode = mae; if (KM.kinmu || KM.kyuyo) drawKm(); } };
+        KM.mode = v.mode;
+        loadKm().then(modosu, function () { modosu(); fail({}, '読み込めませんでした'); });
+      };
       mb.appendChild(bt);
     });
     $('title').textContent = VIEWS.kinmu;
@@ -1299,7 +1305,7 @@
     var asof = (KM.mode === 'kinmu' ? KM.kinmu : KM.kyuyo) ? KM.asof || '' : '';
     $('kmNote').textContent = asof + (KM.mode === 'kinmu'
       ? '毎朝作り直します。「記入中」の月は、これから変わります。直すときは勤務表に書いてください。この画面からは直せません。'
-      : '月ごとの確認が済んだ月だけ出ます。賞与は入っていません。この画面の内容は、スマホに残しません（保存したファイルは別です）。');
+      : '月ごとの確認が済んだ月だけ出ます。賞与は、支給した月に「（賞与）」と付いて出ます。この画面の内容は、スマホに残しません（保存したファイルは別です）。');
     kmTodokeIriguchi();
     $('kinmuBox').hidden = false;
   }
